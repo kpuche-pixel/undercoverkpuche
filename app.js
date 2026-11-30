@@ -301,6 +301,13 @@
         <button class="icon-btn" data-a="rules" aria-label="Règles">❓</button>
       </header>
 
+      <button class="online-cta" data-a="online-home">
+        <span class="emoji">🌐</span>
+        <span class="grow"><b>Jouer en ligne</b><br><span class="muted small">Chacun sur son téléphone, avec un code de salon</span></span>
+        <span aria-hidden="true">›</span>
+      </button>
+      <h2 style="margin-top:4px">Sur un seul téléphone</h2>
+
       <section class="card">
         <div class="card-head"><h3>Joueurs (${n})</h3>
           ${n ? `<button class="btn-ghost small" style="padding:6px 10px" data-a="shuffle-players">🔀 Mélanger</button>` : ""}
@@ -628,7 +635,20 @@
 
   function render() {
     const fn = screens[state.screen] || screens.setup;
+    // Conserve la saisie en cours quand l'écran est redessiné (utile en ligne : mises à jour en direct).
+    const active = document.activeElement;
+    const keep = active && $app.contains(active) && active.name && /^(INPUT|TEXTAREA)$/.test(active.tagName)
+      ? { name: active.name, value: active.value, start: active.selectionStart, end: active.selectionEnd }
+      : null;
     $app.innerHTML = fn();
+    if (keep) {
+      const el = $app.querySelector(`[name="${keep.name}"]`);
+      if (el) {
+        el.value = keep.value;
+        el.focus();
+        try { el.setSelectionRange(keep.start, keep.end); } catch {}
+      }
+    }
     if (state.screen === "editLib") updatePairCount();
   }
 
@@ -783,7 +803,7 @@
     },
     continue: () => afterElimination(),
     "submit-guess": () => submitWhiteGuess(),
-    "skip-guess": () => { toast(`Le mot était « ${state.game.civilWord} »`); afterElimination(); },
+    "skip-guess": () => afterElimination(),
     quit: async () => {
       if (await confirmModal({ title: "Quitter la partie ?", text: "La partie en cours sera perdue.", ok: "Quitter", danger: true })) {
         state.game = null; saveGame(); go("setup");
@@ -810,11 +830,11 @@
       toast("Incroyable, Mr. White a trouvé !");
       finishGame("white");
     } else {
-      // Laisse le groupe trancher en cas de faute de frappe ou de variante.
+      // Le mot n'est pas révélé (la partie peut continuer) : les civils, qui le connaissent, tranchent.
       confirmModal({
-        title: "Ce n'est pas exactement ça…",
-        text: `Le mot était <b>${esc(g.civilWord)}</b>. Mr. White a proposé « ${esc(guess)} ». Vous acceptez quand même ?`,
-        ok: "On accepte",
+        title: `Mr. White propose « ${guess} »`,
+        text: "Ce n'est pas exactement le mot. Civils : est-ce quand même votre mot (variante, faute de frappe) ?",
+        ok: "Oui, c'est notre mot",
       }).then((accepted) => (accepted ? finishGame("white") : afterElimination()));
     }
   }
@@ -836,6 +856,8 @@
     return true;
   }
 
+  const forms = {}; // formulaires ajoutés par d'autres modules (ex. online.js)
+
   // ---------- Événements ----------
   $app.addEventListener("click", (e) => {
     const el = e.target.closest("[data-a]");
@@ -852,6 +874,7 @@
     e.preventDefault();
     const form = e.target;
     const kind = form.dataset.form;
+    if (forms[kind]) return forms[kind](form);
     if (kind === "add-player") {
       const name = form.name.value.trim().replace(/\s+/g, " ");
       if (!name) return;
@@ -905,6 +928,12 @@
       if (state.screen === "setup" || state.screen === "libraries") render();
     });
   }
+
+  // ---------- API partagée avec online.js ----------
+  window.UC = {
+    state, screens, actions, forms, render, go, esc, uid, shuffle, normalize, avatarFor, toast, vibrate,
+    openModal, closeModal, confirmModal, allLibraries, libById, pickPair, saveSettings, ROLE_LABEL, POINTS,
+  };
 
   // ---------- Démarrage ----------
   // Une partie en cours sur un écran de secret ne doit pas réafficher un mot après rechargement.

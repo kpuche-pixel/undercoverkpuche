@@ -14,6 +14,7 @@ Elle fonctionne sur **iOS, Android et PC** : c'est une PWA (Progressive Web App)
 - Distribution secrète des mots, ordre de parole, votes, devinette de Mr. White
 - Scores cumulés ; parties et réglages sauvegardés sur l'appareil
 - Évite de reproposer une paire déjà jouée
+- **Mode en ligne** : chacun sur son téléphone, avec un code de salon à 4 lettres ou un lien d'invitation. Indices à l'oral ou tapés dans l'app, vote depuis chaque téléphone.
 
 ## Lancer en local
 
@@ -36,6 +37,25 @@ Puis ouvre http://localhost:8000.
 
 À chaque mise à jour, change `VERSION` dans `sw.js` pour que les appareils récupèrent la nouvelle version.
 
+## Mode en ligne (Firebase)
+
+Le mode en ligne utilise Firebase Realtime Database (formule gratuite Spark). La configuration est dans `online.js` (`FIREBASE_CONFIG`).
+
+Dans la console Firebase du projet :
+1. **Authentication → Méthode de connexion → Anonyme** : activée.
+2. **Realtime Database → Règles** : coller le contenu de `database.rules.json` puis **Publier**.
+   Ces règles empêchent un joueur de lire le mot des autres ou les rôles.
+
+Le téléphone de l'hôte fait office d'arbitre (distribue les rôles, compte les votes) : il doit rester ouvert pendant la partie.
+
+### Tester en local avec les émulateurs
+
+```bash
+npx firebase-tools emulators:start --project underkpuche --only auth,database
+```
+
+Puis ouvre http://localhost:8000/?emu=127.0.0.1 dans plusieurs navigateurs (ou fenêtres de navigation privée) : chaque navigateur est un joueur différent.
+
 ## Ajouter des thèmes inclus
 
 Édite `words.js` : chaque thème a un `id`, un `name`, un `emoji` et une liste de `pairs` (deux mots proches).
@@ -48,5 +68,7 @@ Puis ouvre http://localhost:8000.
 | `styles.css` | Styles (mobile d'abord) |
 | `app.js` | Logique du jeu et des écrans |
 | `words.js` | Thèmes de mots inclus |
+| `online.js` | Mode en ligne (Firebase) |
+| `database.rules.json`, `firebase.json` | Règles de sécurité de la base, config des émulateurs |
 | `sw.js` | Cache hors-ligne |
 | `manifest.webmanifest`, `icons/` | Installation en tant qu'app |
