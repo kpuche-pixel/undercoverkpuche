@@ -8,8 +8,8 @@ Elle fonctionne sur **iOS, Android et PC** : c'est une PWA (Progressive Web App)
 ## Fonctionnalités
 
 - 3 à 20 joueurs ; nombre d'undercovers et de Mr. White réglable
-- 8 thèmes inclus : Séries, Jeux vidéo, Animés, Films, Nourriture, Animaux, Sport, Quotidien
-- Thèmes perso : création, modification, duplication d'un thème inclus
+- 8 thèmes inclus, découpés en sous-genres (ex. Animés → Naruto, One Piece, Dragon Ball…) : on joue avec un thème entier ou seulement certains sous-genres
+- Thèmes perso : création, modification, duplication d'un thème inclus ; chaque paire est rangée dans un sous-genre
 - Partage d'un thème par lien (ou fichier `.json`) : celui qui ouvre le lien l'importe
 - Distribution secrète des mots, ordre de parole, votes, devinette de Mr. White
 - Scores cumulés ; parties et réglages sauvegardés sur l'appareil
@@ -58,7 +58,18 @@ Puis ouvre http://localhost:8000/?emu=127.0.0.1 dans plusieurs navigateurs (ou f
 
 ## Ajouter des thèmes inclus
 
-Édite `words.js` : chaque thème a un `id`, un `name`, un `emoji` et une liste de `pairs` (deux mots proches).
+Édite `words.js` : chaque thème a un `id`, un `name`, un `emoji` et une liste de `subgenres`, chacun avec un `name` et des `pairs` (deux mots proches).
+
+Dans l'app, un thème perso s'écrit ainsi :
+
+```
+[Marvel]
+Iron Man / Captain America
+Thor / Loki
+
+[DC]
+Batman / Superman
+```
 
 ## Structure
 

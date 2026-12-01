@@ -28,7 +28,7 @@
     players: [],
     undercovers: 1,
     whites: 0,
-    selectedLibs: ["series", "jeux-video", "animes"],
+    selected: null, // clés "theme/sous-genre" cochées (null = valeur par défaut au premier lancement)
     scores: {},
   };
 
@@ -38,6 +38,7 @@
     custom: store.get(KEYS.custom, []),
     game: store.get(KEYS.game, null),
     editing: null, // bibliothèque en cours d'édition
+    expanded: {},  // thèmes dépliés dans le sélecteur
     ui: {},        // état temporaire d'écran
   };
   if (state.game) state.screen = state.game.phase;
@@ -80,36 +81,98 @@
   function vibrate(ms = 15) { try { navigator.vibrate && navigator.vibrate(ms); } catch {} }
 
   // ---------- Bibliothèques ----------
+  // Une bibliothèque = { id, name, emoji, subgenres: [{ name, pairs }] }.
+  // Chaque sous-genre reçoit une clé stable "idTheme/slug" utilisée pour la sélection.
+  function normLib(l, builtin) {
+    const seen = new Set();
+    const subgenres = (l.subgenres || []).map((sg) => {
+      const slug = normalize(sg.name) || "sg";
+      let k = slug, i = 2;
+      while (seen.has(k)) k = slug + i++;
+      seen.add(k);
+      return { ...sg, key: `${l.id}/${k}` };
+    });
+    return { ...l, builtin, subgenres, pairCount: subgenres.reduce((n, sg) => n + sg.pairs.length, 0) };
+  }
   const allLibraries = () => [
-    ...window.BUILTIN_LIBRARIES.map((l) => ({ ...l, builtin: true })),
-    ...state.custom.map((l) => ({ ...l, builtin: false })),
+    ...window.BUILTIN_LIBRARIES.map((l) => normLib(l, true)),
+    ...state.custom.map((l) => normLib(l, false)),
   ];
   const libById = (id) => allLibraries().find((l) => l.id === id);
+  const selectedSet = () => new Set(state.settings.selected || []);
+  function selectedSubs() {
+    const sel = selectedSet();
+    const out = [];
+    allLibraries().forEach((lib) => lib.subgenres.forEach((sg) => { if (sel.has(sg.key)) out.push({ lib, sg }); }));
+    return out;
+  }
+  // Libellés lisibles de la sélection : "🍥 Animés" ou "🍥 Animés (Naruto, One Piece)".
+  function selectionLabels() {
+    const sel = selectedSet();
+    return allLibraries().map((lib) => {
+      const on = lib.subgenres.filter((sg) => sel.has(sg.key));
+      if (!on.length) return null;
+      return on.length === lib.subgenres.length ? `${lib.emoji} ${lib.name}` : `${lib.emoji} ${lib.name} (${on.map((sg) => sg.name).join(", ")})`;
+    }).filter(Boolean);
+  }
+  function selectLib(lib, on) {
+    const sel = selectedSet();
+    lib.subgenres.forEach((sg) => (on ? sel.add(sg.key) : sel.delete(sg.key)));
+    state.settings.selected = [...sel];
+  }
 
-  function parsePairs(text) {
-    const pairs = [];
-    const errors = [];
+  // Texte d'édition : une ligne [Sous-genre] puis ses paires "mot / mot".
+  function parseLibraryText(text) {
+    const subs = [];
+    const errors = [];   // lignes illisibles
+    const orphans = [];  // paires sans sous-genre au-dessus
+    let cur = null;
     text.split(/\r?\n/).forEach((line, i) => {
       const t = line.trim();
       if (!t || t.startsWith("#")) return;
+      const h = t.match(/^\[(.*)\]$/);
+      if (h) {
+        const name = h[1].trim().slice(0, 40);
+        if (!name) { errors.push(i + 1); cur = null; return; }
+        cur = subs.find((x) => x.name.toLowerCase() === name.toLowerCase());
+        if (!cur) { cur = { name, pairs: [] }; subs.push(cur); }
+        return;
+      }
       const m = t.match(/^(.+?)\s*[\/;|\t]\s*(.+)$/);
       if (!m || !m[1].trim() || !m[2].trim()) { errors.push(i + 1); return; }
-      pairs.push([m[1].trim(), m[2].trim()]);
+      if (!cur) { orphans.push(i + 1); return; }
+      cur.pairs.push([m[1].trim().slice(0, 60), m[2].trim().slice(0, 60)]);
     });
-    return { pairs, errors };
+    const empty = subs.filter((x) => !x.pairs.length).map((x) => x.name);
+    return { subgenres: subs.filter((x) => x.pairs.length), errors, orphans, empty };
   }
-  const pairsToText = (pairs) => pairs.map(([a, b]) => `${a} / ${b}`).join("\n");
+  const libraryToText = (subgenres) =>
+    subgenres.map((sg) => `[${sg.name}]\n` + sg.pairs.map(([a, b]) => `${a} / ${b}`).join("\n")).join("\n\n");
+  const exportable = (lib) => ({ name: lib.name, emoji: lib.emoji, subgenres: lib.subgenres.map(({ name, pairs }) => ({ name, pairs })) });
 
-  function sanitizeLibrary(raw) {
-    if (!raw || typeof raw !== "object") return null;
-    const name = String(raw.name || "").trim().slice(0, 40);
-    const pairs = Array.isArray(raw.pairs)
-      ? raw.pairs
+  function cleanPairs(list) {
+    return Array.isArray(list)
+      ? list
           .filter((p) => Array.isArray(p) && p.length >= 2 && String(p[0]).trim() && String(p[1]).trim())
           .map((p) => [String(p[0]).trim().slice(0, 60), String(p[1]).trim().slice(0, 60)])
       : [];
-    if (!name || !pairs.length) return null;
-    return { id: "c-" + uid(), name, emoji: String(raw.emoji || "📚").slice(0, 4), pairs };
+  }
+  function sanitizeLibrary(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const name = String(raw.name || "").trim().slice(0, 40);
+    let subgenres = Array.isArray(raw.subgenres)
+      ? raw.subgenres
+          .filter((sg) => sg && typeof sg === "object")
+          .map((sg) => ({ name: String(sg.name || "").trim().slice(0, 40) || "Divers", pairs: cleanPairs(sg.pairs) }))
+          .filter((sg) => sg.pairs.length)
+      : [];
+    // Ancien format (sans sous-genres) : tout va dans « Divers ».
+    if (!subgenres.length && Array.isArray(raw.pairs)) {
+      const pairs = cleanPairs(raw.pairs);
+      if (pairs.length) subgenres = [{ name: "Divers", pairs }];
+    }
+    if (!name || !subgenres.length) return null;
+    return { id: "c-" + uid(), name, emoji: String(raw.emoji || "📚").slice(0, 4), subgenres };
   }
 
   // Encodage pour lien de partage (#import=...)
@@ -117,7 +180,7 @@
   const b64decode = (str) => decodeURIComponent(escape(atob(str.replace(/-/g, "+").replace(/_/g, "/"))));
 
   function shareLink(lib) {
-    const payload = b64encode(JSON.stringify({ name: lib.name, emoji: lib.emoji, pairs: lib.pairs }));
+    const payload = b64encode(JSON.stringify(exportable(lib)));
     return `${location.origin}${location.pathname}#import=${payload}`;
   }
 
@@ -134,15 +197,15 @@
     if (n < 3) problems.push("Il faut au moins 3 joueurs.");
     if (undercovers + whites < 1) problems.push("Il faut au moins 1 imposteur.");
     if (n >= 3 && civils <= undercovers + whites) problems.push("Il faut plus de civils que d'imposteurs.");
-    const pool = state.settings.selectedLibs.map(libById).filter(Boolean);
-    if (!pool.length) problems.push("Choisis au moins un thème.");
+    if (!selectedSubs().length) problems.push("Choisis au moins un thème.");
     return problems;
   }
 
   function pickPair() {
-    const libs = state.settings.selectedLibs.map(libById).filter(Boolean);
     const all = [];
-    libs.forEach((l) => l.pairs.forEach((p) => all.push({ lib: l, pair: p, key: `${l.id}|${p[0]}|${p[1]}` })));
+    selectedSubs().forEach(({ lib, sg }) => sg.pairs.forEach((p) => all.push({
+      label: `${lib.emoji} ${lib.name} · ${sg.name}`, pair: p, key: `${lib.id}|${p[0]}|${p[1]}`,
+    })));
     let used = new Set(store.get(KEYS.used, []));
     let fresh = all.filter((x) => !used.has(x.key));
     if (!fresh.length) { used = new Set(); fresh = all; }
@@ -154,7 +217,7 @@
 
   function startGame() {
     const { n, undercovers, whites } = roleCounts();
-    const { lib, pair } = pickPair();
+    const { label, pair } = pickPair();
     const [civilWord, underWord] = Math.random() < 0.5 ? pair : [pair[1], pair[0]];
     const roles = shuffle([
       ...Array(undercovers).fill("undercover"),
@@ -176,7 +239,7 @@
       players,
       civilWord,
       underWord,
-      libName: `${lib.emoji} ${lib.name}`,
+      libName: label,
       starter,
       round: 1,
       eliminated: null,
@@ -288,11 +351,46 @@
   // ---------- Écrans ----------
   const screens = {};
 
+  // Sélecteur de thèmes : thème entier (tout / partiel / rien) + sous-genres dépliables.
+  function themePicker() {
+    const sel = selectedSet();
+    return `
+      <p class="muted small">Touche un thème pour le prendre en entier, ou ▾ pour choisir des sous-genres précis.</p>
+      <div class="theme-list">
+        ${allLibraries().map((lib) => {
+          const on = lib.subgenres.filter((sg) => sel.has(sg.key)).length;
+          const all = on === lib.subgenres.length;
+          const pressed = all ? "true" : on ? "mixed" : "false";
+          const open = !!state.expanded[lib.id];
+          return `
+          <div class="theme-item ${on ? "on" : ""}">
+            <div class="theme-head">
+              <button class="theme-toggle" data-a="toggle-lib" data-id="${esc(lib.id)}" aria-pressed="${pressed}">
+                <span class="emoji">${esc(lib.emoji)}</span>
+                <span class="info">
+                  <b>${esc(lib.name)}${lib.builtin ? "" : ` <span class="badge">perso</span>`}</b>
+                  <span class="count">${all ? "Thème entier" : on ? `${on} sous-genre${on > 1 ? "s" : ""} sur ${lib.subgenres.length}` : `${lib.subgenres.length} sous-genres`} · ${lib.pairCount} paires</span>
+                </span>
+                <span class="check" aria-hidden="true">${all ? "✓" : on ? "–" : ""}</span>
+              </button>
+              <button class="icon-btn expand" data-a="expand-lib" data-id="${esc(lib.id)}" aria-expanded="${open}" aria-label="Sous-genres de ${esc(lib.name)}">${open ? "▴" : "▾"}</button>
+            </div>
+            ${open ? `
+            <div class="sub-chips">
+              ${lib.subgenres.map((sg) => `
+                <button class="sub-chip" data-a="toggle-sub" data-id="${esc(sg.key)}" aria-pressed="${sel.has(sg.key)}">
+                  ${esc(sg.name)} <span class="n">${sg.pairs.length}</span>
+                </button>`).join("")}
+            </div>` : ""}
+          </div>`;
+        }).join("")}
+      </div>`;
+  }
+
   screens.setup = () => {
     const s = state.settings;
     const { n, civils } = roleCounts();
     const problems = setupProblems();
-    const libs = allLibraries();
     const maxImpostors = Math.max(0, Math.ceil(n / 2) - 1);
     const scoreEntries = Object.entries(s.scores).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
     return `
@@ -358,17 +456,8 @@
           <h3>Thèmes</h3>
           <button class="btn-ghost small" style="padding:6px 10px" data-a="libraries">✏️ Gérer</button>
         </div>
-        <div class="lib-grid">
-          ${libs.map((l) => `
-            <button class="lib-chip" data-a="toggle-lib" data-id="${esc(l.id)}" aria-pressed="${s.selectedLibs.includes(l.id)}">
-              <span class="emoji">${esc(l.emoji)}</span>
-              <span>${esc(l.name)}</span>
-              <span class="count">${l.pairs.length} paires${l.builtin ? "" : " · perso"}</span>
-            </button>`).join("")}
-          <button class="lib-chip" data-a="new-lib" style="border:2px dashed rgba(255,255,255,.15);background:transparent">
-            <span class="emoji">➕</span><span>Créer un thème</span><span class="count">Tes propres mots</span>
-          </button>
-        </div>
+        ${themePicker()}
+        <button class="btn-ghost" data-a="new-lib">➕ Créer un thème</button>
       </section>
 
       ${scoreEntries.length ? `
@@ -448,7 +537,7 @@
     return `
       <div class="lib-row">
         <span class="emoji">${esc(l.emoji)}</span>
-        <div class="info"><b>${esc(l.name)}</b><span class="muted small">${l.pairs.length} paires</span></div>
+        <div class="info"><b>${esc(l.name)}</b><span class="muted small">${l.subgenres.length} sous-genre${l.subgenres.length > 1 ? "s" : ""} · ${l.pairCount} paires</span></div>
         ${l.builtin
           ? `<button class="icon-btn" data-a="dup-lib" data-id="${esc(l.id)}" aria-label="Dupliquer ${esc(l.name)}" title="Dupliquer pour modifier">⧉</button>`
           : `<button class="icon-btn" data-a="share-lib" data-id="${esc(l.id)}" aria-label="Partager ${esc(l.name)}" title="Partager">🔗</button>
@@ -466,13 +555,21 @@
       <form class="card" data-form="save-lib" autocomplete="off">
         <div class="row">
           <input type="text" name="emoji" value="${esc(l.emoji)}" maxlength="4" aria-label="Emoji" style="flex:0 0 64px;text-align:center;font-size:1.4rem" />
-          <input type="text" name="name" value="${esc(l.name)}" placeholder="Nom du thème (ex : Marvel)" maxlength="40" aria-label="Nom du thème" required />
+          <input type="text" name="name" value="${esc(l.name)}" placeholder="Nom du thème (ex : Super-héros)" maxlength="40" aria-label="Nom du thème" required />
         </div>
-        <label for="pairs-input"><b>Paires de mots</b><br>
-          <span class="muted small">Une paire par ligne, séparée par <code>/</code> — ex : <code>Naruto / Bleach</code>. Les deux mots doivent être proches pour que ce soit drôle.</span>
+        <label for="pairs-input"><b>Sous-genres et paires de mots</b><br>
+          <span class="muted small">Chaque paire doit être rangée dans un sous-genre. Écris le nom du sous-genre entre crochets, puis ses paires en dessous, une par ligne, séparées par <code>/</code>. Les deux mots d'une paire doivent être proches.</span>
         </label>
-        <textarea id="pairs-input" name="pairs" placeholder="Iron Man / Batman&#10;Thor / Hulk&#10;Avengers / Justice League">${esc(pairsToText(l.pairs))}</textarea>
-        <p class="muted small" data-pair-count></p>
+        <pre class="example small">[Marvel]
+Iron Man / Captain America
+Thor / Loki
+
+[DC]
+Batman / Superman
+Joker / Harley Quinn</pre>
+        <textarea id="pairs-input" name="pairs" placeholder="[Nom du sous-genre]&#10;Mot 1 / Mot 2">${esc(libraryToText(l.subgenres))}</textarea>
+        <button class="btn-ghost" type="button" data-a="add-sub">➕ Ajouter un sous-genre</button>
+        <p class="small" data-pair-count></p>
         <button class="btn-primary btn-block" type="submit">Enregistrer</button>
         ${l.isNew ? "" : `<button class="btn-danger btn-block" type="button" data-a="delete-lib">Supprimer ce thème</button>`}
       </form>
@@ -656,9 +753,21 @@
     const ta = $app.querySelector("textarea[name=pairs]");
     const out = $app.querySelector("[data-pair-count]");
     if (!ta || !out) return;
-    const { pairs, errors } = parsePairs(ta.value);
-    out.textContent = `${pairs.length} paire${pairs.length > 1 ? "s" : ""} valide${pairs.length > 1 ? "s" : ""}` +
-      (errors.length ? ` · ligne${errors.length > 1 ? "s" : ""} ignorée${errors.length > 1 ? "s" : ""} : ${errors.slice(0, 5).join(", ")}${errors.length > 5 ? "…" : ""}` : "");
+    const { subgenres, errors, orphans, empty } = parseLibraryText(ta.value);
+    const n = subgenres.reduce((k, sg) => k + sg.pairs.length, 0);
+    const lines = (arr) => arr.slice(0, 5).join(", ") + (arr.length > 5 ? "…" : "");
+    const parts = [`<span class="muted">${subgenres.length} sous-genre${subgenres.length > 1 ? "s" : ""} · ${n} paire${n > 1 ? "s" : ""}</span>`];
+    if (orphans.length) parts.push(`<span style="color:var(--danger)">⚠️ Paire${orphans.length > 1 ? "s" : ""} sans sous-genre (ligne${orphans.length > 1 ? "s" : ""} ${lines(orphans)}) : ajoute une ligne <code>[Nom du sous-genre]</code> au-dessus.</span>`);
+    if (errors.length) parts.push(`<span style="color:var(--warn)">Ligne${errors.length > 1 ? "s" : ""} ignorée${errors.length > 1 ? "s" : ""} : ${lines(errors)}</span>`);
+    if (empty.length) parts.push(`<span style="color:var(--warn)">Sous-genre${empty.length > 1 ? "s" : ""} vide${empty.length > 1 ? "s" : ""} : ${empty.map(esc).join(", ")}</span>`);
+    out.innerHTML = parts.join("<br>");
+  }
+
+  // Après tout changement de réglage (le mode en ligne s'y abonne pour synchroniser le salon).
+  function settingsChanged() {
+    saveSettings();
+    if (window.UC && window.UC.onSettingsChange) window.UC.onSettingsChange();
+    render();
   }
 
   // ---------- Actions ----------
@@ -684,10 +793,29 @@
     inc: (el) => { state.settings[el.dataset.k]++; saveSettings(); render(); },
     dec: (el) => { state.settings[el.dataset.k] = Math.max(0, state.settings[el.dataset.k] - 1); saveSettings(); render(); },
     "toggle-lib": (el) => {
-      const id = el.dataset.id, sel = state.settings.selectedLibs;
-      const i = sel.indexOf(id);
-      i >= 0 ? sel.splice(i, 1) : sel.push(id);
-      saveSettings(); render();
+      const lib = libById(el.dataset.id);
+      const sel = selectedSet();
+      selectLib(lib, !lib.subgenres.every((sg) => sel.has(sg.key)));
+      settingsChanged();
+    },
+    "toggle-sub": (el) => {
+      const sel = selectedSet(), k = el.dataset.id;
+      sel.has(k) ? sel.delete(k) : sel.add(k);
+      state.settings.selected = [...sel];
+      settingsChanged();
+    },
+    "add-sub": () => {
+      const ta = $app.querySelector("textarea[name=pairs]");
+      const label = "[Nouveau sous-genre]";
+      ta.value = ta.value.replace(/\s*$/, "") + (ta.value.trim() ? "\n\n" : "") + label + "\n";
+      ta.focus();
+      const start = ta.value.lastIndexOf(label) + 1;
+      ta.setSelectionRange(start, start + label.length - 2); // sélectionne « Nouveau sous-genre » pour le renommer
+      updatePairCount();
+    },
+    "expand-lib": (el) => {
+      state.expanded[el.dataset.id] = !state.expanded[el.dataset.id];
+      render();
     },
     "reset-scores": async () => {
       if (await confirmModal({ title: "Remettre les scores à zéro ?", ok: "Réinitialiser", danger: true })) {
@@ -697,23 +825,23 @@
     start: () => { if (!setupProblems().length) startGame(); },
 
     // Bibliothèques
-    "new-lib": () => { state.editing = { isNew: true, id: null, name: "", emoji: "📚", pairs: [] }; go("editLib"); },
+    "new-lib": () => { state.editing = { isNew: true, id: null, name: "", emoji: "📚", subgenres: [] }; go("editLib"); },
     "edit-lib": (el) => {
       const l = state.custom.find((x) => x.id === el.dataset.id);
       if (!l) return;
-      state.editing = { ...l, pairs: l.pairs.map((p) => p.slice()), isNew: false };
+      state.editing = { id: l.id, name: l.name, emoji: l.emoji, subgenres: l.subgenres.map((sg) => ({ name: sg.name, pairs: sg.pairs.map((p) => p.slice()) })), isNew: false };
       go("editLib");
     },
     "dup-lib": (el) => {
       const l = libById(el.dataset.id);
-      state.editing = { isNew: true, id: null, name: `${l.name} (perso)`, emoji: l.emoji, pairs: l.pairs.map((p) => p.slice()) };
+      state.editing = { isNew: true, id: null, name: `${l.name} (perso)`, emoji: l.emoji, subgenres: l.subgenres.map((sg) => ({ name: sg.name, pairs: sg.pairs.map((p) => p.slice()) })) };
       go("editLib");
     },
     "delete-lib": async () => {
       const l = state.editing;
       if (!(await confirmModal({ title: `Supprimer « ${l.name} » ?`, text: "Cette action est définitive.", ok: "Supprimer", danger: true }))) return;
       state.custom = state.custom.filter((x) => x.id !== l.id);
-      state.settings.selectedLibs = state.settings.selectedLibs.filter((x) => x !== l.id);
+      state.settings.selected = (state.settings.selected || []).filter((k) => !k.startsWith(l.id + "/"));
       saveCustom(); saveSettings();
       toast("Thème supprimé");
       go("libraries");
@@ -721,7 +849,7 @@
     "share-lib": (el) => {
       const l = libById(el.dataset.id);
       const link = shareLink(l);
-      const json = JSON.stringify({ name: l.name, emoji: l.emoji, pairs: l.pairs }, null, 2);
+      const json = JSON.stringify(exportable(l), null, 2);
       openModal(`
         <h2>Partager « ${esc(l.name)} »</h2>
         <p class="muted small">Envoie ce lien à tes amis : en l'ouvrant, ils pourront importer le thème dans leur app.</p>
@@ -850,7 +978,7 @@
     const libs = list.map(sanitizeLibrary).filter(Boolean);
     if (!libs.length) { toast("Aucun thème valide trouvé"); return false; }
     state.custom.push(...libs);
-    libs.forEach((l) => state.settings.selectedLibs.push(l.id));
+    libs.forEach((l) => selectLib(normLib(l, false), true));
     saveCustom(); saveSettings();
     toast(libs.length > 1 ? `${libs.length} thèmes importés` : `Thème « ${libs[0].name} » importé`);
     return true;
@@ -888,18 +1016,21 @@
     if (kind === "save-lib") {
       const name = form.name.value.trim();
       const emoji = form.emoji.value.trim() || "📚";
-      const { pairs } = parsePairs(form.pairs.value);
+      const { subgenres, orphans } = parseLibraryText(form.pairs.value);
       if (!name) { toast("Donne un nom au thème"); return; }
-      if (!pairs.length) { toast("Ajoute au moins une paire de mots"); return; }
+      if (orphans.length) { toast("Chaque paire doit être dans un sous-genre : ajoute une ligne [Nom du sous-genre] au-dessus"); updatePairCount(); return; }
+      if (!subgenres.length) { toast("Ajoute au moins un sous-genre avec une paire de mots"); return; }
       const l = state.editing;
+      let lib;
       if (l.isNew) {
-        const lib = { id: "c-" + uid(), name, emoji, pairs };
+        lib = { id: "c-" + uid(), name, emoji, subgenres };
         state.custom.push(lib);
-        state.settings.selectedLibs.push(lib.id);
       } else {
-        const target = state.custom.find((x) => x.id === l.id);
-        Object.assign(target, { name, emoji, pairs });
+        lib = state.custom.find((x) => x.id === l.id);
+        Object.assign(lib, { name, emoji, subgenres });
+        state.settings.selected = (state.settings.selected || []).filter((k) => !k.startsWith(lib.id + "/"));
       }
+      selectLib(normLib(lib, false), true);
       saveCustom(); saveSettings();
       toast("Thème enregistré");
       go("libraries");
@@ -917,12 +1048,12 @@
     if (!lib) { toast("Lien de thème invalide"); return; }
     confirmModal({
       title: `Importer « ${lib.name} » ?`,
-      text: `${esc(lib.emoji)} ${lib.pairs.length} paires de mots. Exemple : ${esc(lib.pairs[0][0])} / ${esc(lib.pairs[0][1])}`,
+      text: `${esc(lib.emoji)} ${lib.subgenres.length} sous-genre${lib.subgenres.length > 1 ? "s" : ""} (${lib.subgenres.map((sg) => esc(sg.name)).join(", ")}), ${lib.subgenres.reduce((n, sg) => n + sg.pairs.length, 0)} paires.`,
       ok: "Importer",
     }).then((ok) => {
       if (!ok) return;
       state.custom.push(lib);
-      state.settings.selectedLibs.push(lib.id);
+      selectLib(normLib(lib, false), true);
       saveCustom(); saveSettings();
       toast("Thème importé !");
       if (state.screen === "setup" || state.screen === "libraries") render();
@@ -933,12 +1064,27 @@
   window.UC = {
     state, screens, actions, forms, render, go, esc, uid, shuffle, normalize, avatarFor, toast, vibrate,
     openModal, closeModal, confirmModal, allLibraries, libById, pickPair, saveSettings, ROLE_LABEL, POINTS,
+    themePicker, selectedSubs, selectionLabels, onSettingsChange: null,
   };
 
   // ---------- Démarrage ----------
   // Une partie en cours sur un écran de secret ne doit pas réafficher un mot après rechargement.
   if (state.screen === "secret") state.screen = state.game ? state.game.phase : "setup";
-  state.settings.selectedLibs = state.settings.selectedLibs.filter((id) => libById(id));
+  // Migration : anciens thèmes perso sans sous-genres, ancienne sélection par thème entier.
+  let migrated = false;
+  state.custom.forEach((l) => {
+    if (!Array.isArray(l.subgenres)) { l.subgenres = [{ name: "Divers", pairs: l.pairs || [] }]; delete l.pairs; migrated = true; }
+  });
+  if (migrated) saveCustom();
+  if (!Array.isArray(state.settings.selected)) {
+    const old = state.settings.selectedLibs || ["series", "jeux-video", "animes"];
+    state.settings.selected = [];
+    old.map(libById).filter(Boolean).forEach((l) => selectLib(l, true));
+  }
+  delete state.settings.selectedLibs;
+  const validKeys = new Set(allLibraries().flatMap((l) => l.subgenres.map((sg) => sg.key)));
+  state.settings.selected = state.settings.selected.filter((k) => validKeys.has(k));
+  saveSettings();
   render();
   handleHashImport();
   window.addEventListener("hashchange", handleHashImport);

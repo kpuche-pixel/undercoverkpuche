@@ -147,7 +147,7 @@
       undercovers: settings.undercovers,
       whites: settings.whites,
       clueMode: settings.clueMode,
-      themes: settings.selectedLibs.map(UC.libById).filter(Boolean).map((l) => `${l.emoji} ${l.name}`),
+      themes: UC.selectionLabels(),
     };
   }
 
@@ -225,9 +225,14 @@
     if (n < 3) problems.push(`Il faut au moins 3 joueurs (${n} pour l'instant).`);
     if (undercovers + whites < 1) problems.push("Il faut au moins 1 imposteur.");
     if (n >= 3 && n - undercovers - whites <= undercovers + whites) problems.push("Il faut plus de civils que d'imposteurs.");
-    if (!settings.selectedLibs.map(UC.libById).filter(Boolean).length) problems.push("Choisis au moins un thème.");
+    if (!UC.selectedSubs().length) problems.push("Choisis au moins un thème.");
     return problems;
   }
+
+  // Les réglages de thèmes (actions communes de app.js) sont aussi envoyés au salon.
+  UC.onSettingsChange = () => {
+    if (fb && isHost() && O.room.status === "lobby") fb.set(r(P("settings")), roomSettings()).catch(() => {});
+  };
 
   function syncSettings() {
     UC.saveSettings();
@@ -240,7 +245,7 @@
     const players = playersSorted();
     const uids = players.map((p) => p.uid);
     const { undercovers, whites } = settings;
-    const { lib, pair } = UC.pickPair();
+    const { label, pair } = UC.pickPair();
     const [civilWord, underWord] = Math.random() < 0.5 ? pair : [pair[1], pair[0]];
     const rolesList = shuffle([
       ...Array(undercovers).fill("undercover"),
@@ -262,7 +267,7 @@
         step: settings.clueMode === "written" ? "clues" : "vote",
         clueMode: settings.clueMode,
         voteKey: "1-0",
-        libName: `${lib.emoji} ${lib.name}`,
+        libName: label,
       },
       [P("clues")]: null,
       [P("votes")]: null,
@@ -490,7 +495,6 @@
     const n = players.length;
     const maxImp = Math.max(1, Math.ceil(n / 2) - 1);
     const problems = onlineProblems();
-    const libs = UC.allLibraries();
     return `
       ${roomHeader("Salon")}
       <section class="card center">
@@ -526,13 +530,7 @@
       </section>
       <section class="card">
         <h3>Thèmes</h3>
-        <div class="lib-grid">
-          ${libs.map((l) => `
-            <button class="lib-chip" data-a="o-toggle-lib" data-id="${esc(l.id)}" aria-pressed="${settings.selectedLibs.includes(l.id)}">
-              <span class="emoji">${esc(l.emoji)}</span><span>${esc(l.name)}</span>
-              <span class="count">${l.pairs.length} paires${l.builtin ? "" : " · perso"}</span>
-            </button>`).join("")}
-        </div>
+        ${UC.themePicker()}
         <p class="muted small">Tes thèmes perso sont utilisables ici : c'est ton téléphone qui choisit les mots.</p>
       </section>
       <div class="sticky-bottom">
@@ -803,11 +801,6 @@
     "o-inc": (el) => { settings[el.dataset.k]++; syncSettings(); },
     "o-dec": (el) => { settings[el.dataset.k] = Math.max(0, settings[el.dataset.k] - 1); syncSettings(); },
     "o-clue-mode": (el) => { settings.clueMode = el.dataset.v; syncSettings(); },
-    "o-toggle-lib": (el) => {
-      const id = el.dataset.id, sel = settings.selectedLibs, i = sel.indexOf(id);
-      i >= 0 ? sel.splice(i, 1) : sel.push(id);
-      syncSettings();
-    },
     "o-start": () => startOnlineGame(),
     "o-toggle-word": () => { O.showWord = !O.showWord; if (O.showWord) vibrate(); UC.render(); },
     "o-ready": () => { O.showWord = false; fb.set(r(P(`players/${me()}/ready`)), true).catch((e) => toast(friendlyError(e))); },
