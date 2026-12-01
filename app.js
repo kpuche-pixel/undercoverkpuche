@@ -10,6 +10,7 @@
     custom: "uc.customLibraries.v1",
     used: "uc.usedPairs.v1",
     game: "uc.game.v1",
+    session: "uc.session.v1",
   };
   const store = {
     get(key, fallback) {
@@ -198,14 +199,65 @@
     if (undercovers + whites < 1) problems.push("Il faut au moins 1 imposteur.");
     if (n >= 3 && civils <= undercovers + whites) problems.push("Il faut plus de civils que d'imposteurs.");
     if (!selectedSubs().length) problems.push("Choisis au moins un thème.");
+    else if (!candidatePairs().length) problems.push("Tous les mots de ces thèmes ont été écartés : choisis d'autres thèmes ou arrête la séance.");
     return problems;
   }
 
-  function pickPair() {
+  // ---------- Séance : mots écartés (« je ne connais pas ce mot ») ----------
+  // Les paires écartées ne sont plus proposées jusqu'à l'arrêt de la séance,
+  // ou automatiquement si aucune partie n'est lancée pendant 1 h.
+  const SESSION_TTL = 60 * 60 * 1000;
+  function getSession() {
+    const sess = store.get(KEYS.session, null);
+    if (!sess || !Array.isArray(sess.excluded) || Date.now() - sess.last > SESSION_TTL) {
+      if (sess) store.del(KEYS.session);
+      return { excluded: [], last: 0 };
+    }
+    return sess;
+  }
+  function touchSession() {
+    const sess = getSession();
+    if (sess.excluded.length) { sess.last = Date.now(); store.set(KEYS.session, sess); }
+  }
+  function excludePair(key) {
+    const sess = getSession();
+    if (!sess.excluded.includes(key)) sess.excluded.push(key);
+    sess.last = Date.now();
+    store.set(KEYS.session, sess);
+  }
+  const stopSession = () => store.del(KEYS.session);
+
+  function sessionCard() {
+    const sess = getSession();
+    const n = sess.excluded.length;
+    if (!n) return "";
+    const mins = Math.max(1, Math.ceil((sess.last + SESSION_TTL - Date.now()) / 60000));
+    const words = sess.excluded.map((k) => k.split("|").slice(1).join(" / "));
+    return `
+      <section class="card session-card">
+        <div class="card-head">
+          <h3>🚫 ${n} mot${n > 1 ? "s" : ""} écarté${n > 1 ? "s" : ""}</h3>
+          <button class="btn-ghost small" style="padding:6px 10px" data-a="stop-session">Arrêter la séance</button>
+        </div>
+        <p class="muted small">Ces mots ne seront plus proposés pendant cette séance. Ils reviendront si tu arrêtes la séance, ou si aucune partie n'est lancée pendant 1 h (encore ${mins} min).</p>
+        <details class="small"><summary class="muted">Voir les mots écartés</summary><p class="muted">${words.map(esc).join(" · ")}</p></details>
+      </section>`;
+  }
+
+  function candidatePairs() {
+    const excluded = new Set(getSession().excluded);
     const all = [];
-    selectedSubs().forEach(({ lib, sg }) => sg.pairs.forEach((p) => all.push({
-      label: `${lib.emoji} ${lib.name} · ${sg.name}`, pair: p, key: `${lib.id}|${p[0]}|${p[1]}`,
-    })));
+    selectedSubs().forEach(({ lib, sg }) => sg.pairs.forEach((p) => {
+      const key = `${lib.id}|${p[0]}|${p[1]}`;
+      if (!excluded.has(key)) all.push({ label: `${lib.emoji} ${lib.name} · ${sg.name}`, pair: p, key });
+    }));
+    return all;
+  }
+
+  // Renvoie null si toutes les paires des thèmes choisis ont été écartées.
+  function pickPair() {
+    const all = candidatePairs();
+    if (!all.length) return null;
     let used = new Set(store.get(KEYS.used, []));
     let fresh = all.filter((x) => !used.has(x.key));
     if (!fresh.length) { used = new Set(); fresh = all; }
@@ -217,7 +269,10 @@
 
   function startGame() {
     const { n, undercovers, whites } = roleCounts();
-    const { label, pair } = pickPair();
+    const pick = pickPair();
+    if (!pick) { toast("Plus aucun mot disponible dans ces thèmes"); return; }
+    touchSession();
+    const { label, pair, key } = pick;
     const [civilWord, underWord] = Math.random() < 0.5 ? pair : [pair[1], pair[0]];
     const roles = shuffle([
       ...Array(undercovers).fill("undercover"),
@@ -240,6 +295,7 @@
       civilWord,
       underWord,
       libName: label,
+      pairKey: key,
       starter,
       round: 1,
       eliminated: null,
@@ -248,6 +304,22 @@
     };
     saveGame();
     go("reveal");
+  }
+
+  // Un joueur ne connaît pas son mot : on écarte la paire et on en tire une autre (mêmes rôles).
+  function rerollLocal(index) {
+    const g = state.game;
+    if (g.pairKey) excludePair(g.pairKey);
+    const pick = pickPair();
+    if (!pick) { toast("Plus aucun autre mot disponible dans ces thèmes"); return false; }
+    const [civilWord, underWord] = Math.random() < 0.5 ? pick.pair : [pick.pair[1], pick.pair[0]];
+    Object.assign(g, { civilWord, underWord, libName: pick.label, pairKey: pick.key, rerolled: (g.rerolled || 0) + 1 });
+    g.players.forEach((p) => {
+      p.word = p.role === "civil" ? civilWord : p.role === "undercover" ? underWord : null;
+      p.seen = false;
+    });
+    saveGame();
+    return true;
   }
 
   function speakingOrder() {
@@ -466,6 +538,8 @@
         <div class="score-list">${scoreEntries.map(([name, v]) => `<div class="score-row"><span>${avatarFor(name)} ${esc(name)}</span><b>${v} pts</b></div>`).join("")}</div>
       </section>` : ""}
 
+      ${sessionCard()}
+
       <div class="sticky-bottom">
         ${problems.length ? `<p class="muted small center" style="margin-bottom:8px">${esc(problems[0])}</p>` : ""}
         <button class="btn-primary btn-block btn-big" data-a="start" ${problems.length ? "disabled" : ""}>Lancer la partie</button>
@@ -585,6 +659,7 @@ Joker / Harley Quinn</pre>
         <button class="icon-btn" data-a="quit" aria-label="Quitter la partie">✕</button>
       </header>
       <p class="muted">Chaque joueur touche son nom, regarde son mot en secret, puis passe le téléphone au suivant.</p>
+      ${g.rerolled ? `<div class="banner">🔄 Le mot a été changé : tout le monde doit revoir son mot.</div>` : ""}
       <div class="reveal-grid">
         ${g.players.map((p, i) => `
           <button class="reveal-card ${p.seen ? "done" : ""}" data-a="peek" data-i="${i}" ${p.seen ? "disabled" : ""}>
@@ -623,6 +698,8 @@ Joker / Harley Quinn</pre>
           : `<div class="word">${esc(p.word)}</div>
              <p class="muted small">Tu ne sais pas si tu es civil ou undercover…</p>`}
         <button class="btn-secondary btn-big btn-block" data-a="hide-word">C'est mémorisé, je cache</button>
+        ${p.role !== "white" && back === "reveal"
+          ? `<button class="btn-ghost btn-block" data-a="unknown-word">🤔 Je ne connais pas ce mot</button>` : ""}
       </div>`;
   };
 
@@ -902,6 +979,25 @@ Joker / Harley Quinn</pre>
     // Partie
     peek: (el) => go("secret", { index: +el.dataset.i, shown: false, back: "reveal" }),
     "show-word": () => { state.ui.shown = true; vibrate(); render(); },
+    "unknown-word": async () => {
+      const index = state.ui.index;
+      const ok = await confirmModal({
+        title: "Changer de mot ?",
+        text: "Ce mot sera écarté pour la séance et un nouveau mot sera tiré. Tous les joueurs devront revoir leur mot (les rôles ne changent pas).",
+        ok: "Changer de mot",
+      });
+      if (!ok || !rerollLocal(index)) return;
+      toast("Nouveau mot ! Tout le monde devra revoir le sien.");
+      go("secret", { index, shown: true, back: "reveal" });
+    },
+    "stop-session": async () => {
+      const ok = await confirmModal({ title: "Arrêter la séance ?", text: "Les mots écartés pourront de nouveau être proposés.", ok: "Arrêter la séance" });
+      if (!ok) return;
+      stopSession();
+      if (window.UC.onSettingsChange) window.UC.onSettingsChange();
+      toast("Séance terminée : tous les mots sont de nouveau disponibles");
+      render();
+    },
     "hide-word": () => {
       const g = state.game;
       const back = state.ui.back || "reveal";
@@ -1065,6 +1161,7 @@ Joker / Harley Quinn</pre>
     state, screens, actions, forms, render, go, esc, uid, shuffle, normalize, avatarFor, toast, vibrate,
     openModal, closeModal, confirmModal, allLibraries, libById, pickPair, saveSettings, ROLE_LABEL, POINTS,
     themePicker, selectedSubs, selectionLabels, onSettingsChange: null,
+    excludePair, touchSession, sessionCard, candidatePairs,
   };
 
   // ---------- Démarrage ----------

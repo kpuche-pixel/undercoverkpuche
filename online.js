@@ -92,7 +92,7 @@
 
   function enterRoom(code) {
     stopListening();
-    Object.assign(O, { code, room: null, secret: null, hostData: null, showWord: false, busy: false, hostSub: false });
+    Object.assign(O, { code, room: null, secret: null, hostData: null, showWord: false, busy: false, hostSub: false, lastRerolls: null });
     try { localStorage.setItem(ROOM_KEY, code); } catch {}
     let first = true;
 
@@ -104,6 +104,13 @@
       const prevStatus = O.room && O.room.status;
       O.room = val;
       if (val.status !== prevStatus) { O.showWord = false; if (prevStatus) vibrate(30); }
+      const rerolls = (val.game && val.game.rerolls) || 0;
+      if (O.lastRerolls != null && rerolls > O.lastRerolls) {
+        O.showWord = false;
+        toast("Un joueur ne connaissait pas le mot : nouveau mot pour tout le monde !");
+        vibrate(40);
+      }
+      O.lastRerolls = rerolls;
       if (isHost() && !O.hostSub) {
         O.hostSub = true;
         O.unsubs.push(fb.onValue(r(`hostData/${code}`), (s) => { O.hostData = s.val(); hostTick(); }));
@@ -226,6 +233,7 @@
     if (undercovers + whites < 1) problems.push("Il faut au moins 1 imposteur.");
     if (n >= 3 && n - undercovers - whites <= undercovers + whites) problems.push("Il faut plus de civils que d'imposteurs.");
     if (!UC.selectedSubs().length) problems.push("Choisis au moins un thème.");
+    else if (!UC.candidatePairs().length) problems.push("Tous les mots de ces thèmes ont été écartés : choisis d'autres thèmes ou arrête la séance.");
     return problems;
   }
 
@@ -245,7 +253,10 @@
     const players = playersSorted();
     const uids = players.map((p) => p.uid);
     const { undercovers, whites } = settings;
-    const { label, pair } = UC.pickPair();
+    const pick = UC.pickPair();
+    if (!pick) { toast("Plus aucun mot disponible dans ces thèmes"); return; }
+    UC.touchSession();
+    const { label, pair, key } = pick;
     const [civilWord, underWord] = Math.random() < 0.5 ? pair : [pair[1], pair[0]];
     const rolesList = shuffle([
       ...Array(undercovers).fill("undercover"),
@@ -259,7 +270,7 @@
     const order = uids.slice(starter).concat(uids.slice(0, starter));
 
     const updates = {
-      [`hostData/${O.code}`]: { roles, civilWord, underWord },
+      [`hostData/${O.code}`]: { roles, civilWord, underWord, pairKey: key },
       [P("game")]: {
         round: 1,
         order,
@@ -277,6 +288,36 @@
     uids.forEach((u) => {
       updates[`secrets/${O.code}/${u}`] = roles[u] === "white" ? { white: true } : { word: roles[u] === "civil" ? civilWord : underWord };
       updates[P(`players/${u}/ready`)] = false;
+      updates[P(`players/${u}/unknown`)] = null;
+    });
+    await hostUpdate(updates);
+  }
+
+  // Un joueur ne connaît pas son mot : l'hôte écarte la paire (pour sa séance) et redistribue, mêmes rôles.
+  async function rerollOnline() {
+    const hd = O.hostData;
+    const players = playersSorted();
+    const clearFlags = {};
+    players.forEach((p) => (clearFlags[P(`players/${p.uid}/unknown`)] = null));
+    if (hd.pairKey) UC.excludePair(hd.pairKey);
+    const pick = UC.pickPair();
+    if (!pick) {
+      toast("Un joueur ne connaît pas le mot, mais il n'y a plus d'autre mot dans ces thèmes");
+      await hostUpdate({ ...clearFlags, [P("game/noMoreWords")]: true });
+      return;
+    }
+    const [civilWord, underWord] = Math.random() < 0.5 ? pick.pair : [pick.pair[1], pick.pair[0]];
+    const updates = {
+      ...clearFlags,
+      [`hostData/${O.code}`]: { roles: hd.roles, civilWord, underWord, pairKey: pick.key },
+      [P("game/libName")]: pick.label,
+      [P("game/rerolls")]: (game().rerolls || 0) + 1,
+      [P("game/noMoreWords")]: null,
+    };
+    players.forEach((p) => {
+      const role = hd.roles[p.uid];
+      updates[`secrets/${O.code}/${p.uid}`] = role === "white" ? { white: true } : { word: role === "civil" ? civilWord : underWord };
+      updates[P(`players/${p.uid}/ready`)] = false;
     });
     await hostUpdate(updates);
   }
@@ -319,7 +360,8 @@
     const rm = O.room, g = rm.game;
     let action = null;
     if (rm.status === "reveal") {
-      if (playersSorted().every((p) => p.ready)) action = () => hostUpdate({ [P("status")]: "play" });
+      if (O.hostData && playersSorted().some((p) => p.unknown)) action = () => rerollOnline();
+      else if (playersSorted().every((p) => p.ready)) action = () => hostUpdate({ [P("status")]: "play" });
     } else if (rm.status === "play" && g.step === "clues") {
       if (!currentSpeaker()) action = () => hostUpdate({ [P("game/step")]: "vote" });
     } else if (rm.status === "play" && g.step === "vote") {
@@ -533,6 +575,7 @@
         ${UC.themePicker()}
         <p class="muted small">Tes thèmes perso sont utilisables ici : c'est ton téléphone qui choisit les mots.</p>
       </section>
+      ${UC.sessionCard()}
       <div class="sticky-bottom">
         ${problems.length ? `<p class="muted small center" style="margin-bottom:8px">${esc(problems[0])}</p>` : ""}
         <button class="btn-primary btn-block btn-big" data-a="o-start" ${problems.length ? "disabled" : ""}>Lancer la partie</button>
@@ -578,12 +621,18 @@
     const players = playersSorted();
     const meP = O.room.players[me()];
     const ready = players.filter((p) => p.ready).length;
+    const g = game();
     return `
       ${roomHeader("Ton mot")}
+      ${g.rerolls ? `<div class="banner">🔄 Le mot a été changé : regarde ton nouveau mot.</div>` : ""}
+      ${g.noMoreWords ? `<div class="banner">Plus d'autre mot disponible dans ces thèmes : on joue avec celui-ci.</div>` : ""}
       ${myWordBlock(true)}
-      ${meP.ready
+      ${meP.unknown
+        ? `<div class="banner info center">Nouveau mot en cours de tirage…</div>`
+        : meP.ready
         ? `<div class="banner info center">Prêt ! En attente des autres (${ready}/${players.length})…</div>`
-        : `<button class="btn-primary btn-big btn-block" data-a="o-ready">C'est mémorisé, je suis prêt</button>`}
+        : `<button class="btn-primary btn-big btn-block" data-a="o-ready">C'est mémorisé, je suis prêt</button>
+           ${O.showWord && O.secret && !O.secret.white && !g.noMoreWords ? `<button class="btn-ghost btn-block" data-a="o-unknown">🤔 Je ne connais pas ce mot</button>` : ""}`}
       <div class="play-list">
         ${players.map((p) => playerRow(p, p.ready ? `<span class="role-tag civil">Prêt</span>` : `<span class="muted small">…</span>`)).join("")}
       </div>
@@ -804,6 +853,14 @@
     "o-start": () => startOnlineGame(),
     "o-toggle-word": () => { O.showWord = !O.showWord; if (O.showWord) vibrate(); UC.render(); },
     "o-ready": () => { O.showWord = false; fb.set(r(P(`players/${me()}/ready`)), true).catch((e) => toast(friendlyError(e))); },
+    "o-unknown": async () => {
+      const ok = await confirmModal({
+        title: "Changer de mot ?",
+        text: "Ce mot sera écarté pour la séance et un nouveau mot sera tiré pour tout le monde (les rôles ne changent pas).",
+        ok: "Changer de mot",
+      });
+      if (ok) fb.set(r(P(`players/${me()}/unknown`)), true).catch((e) => toast(friendlyError(e)));
+    },
     "o-force-play": () => hostUpdate({ [P("status")]: "play" }),
     "o-vote": (el) => {
       vibrate();
