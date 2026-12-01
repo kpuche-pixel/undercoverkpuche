@@ -1,6 +1,6 @@
 // Service worker : met l'app en cache pour qu'elle marche hors-ligne.
 // Pense à changer VERSION à chaque mise en ligne pour forcer la mise à jour.
-const VERSION = "uc-v5";
+const VERSION = "uc-v6";
 const ASSETS = [
   "./",
   "index.html",
