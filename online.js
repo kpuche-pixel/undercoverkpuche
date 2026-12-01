@@ -80,7 +80,7 @@
     const msg = String((e && (e.code || e.message)) || e);
     if (/permission/i.test(msg)) return "Accès refusé par la base de données.";
     if (/network|fetch|import|failed to load/i.test(msg)) return "Connexion impossible. Vérifie ta connexion internet.";
-    if (/admin-restricted|operation-not-allowed/i.test(msg)) return "La connexion anonyme n'est pas activée dans Firebase.";
+    if (/admin-restricted|operation-not-allowed|configuration-not-found/i.test(msg)) return "La connexion anonyme n'est pas activée dans Firebase (Authentication → Méthode de connexion → Anonyme).";
     return "Erreur : " + msg;
   }
 
