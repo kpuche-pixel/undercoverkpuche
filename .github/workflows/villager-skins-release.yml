@@ -1,0 +1,13 @@
+name: Release Villager Skins
+
+on:
+  push:
+    tags:
+      - 'villager-skins-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/villager-skins.yml
