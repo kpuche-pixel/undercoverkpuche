@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#14161c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Tablette de dessin</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Écran de connexion -->
+  <section id="connect" class="screen">
+    <div class="card">
+      <img src="icon.svg" alt="" width="64" height="64">
+      <h1>Tablette de dessin</h1>
+      <p class="muted">Lance <code>serveur.py</code> sur le PC, puis entre le code affiché.</p>
+      <form id="connect-form">
+        <input id="code" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="Code à 6 chiffres" required>
+        <button type="submit" class="primary">Se connecter</button>
+      </form>
+      <p id="connect-status" class="status" role="status"></p>
+    </div>
+  </section>
+
+  <!-- Surface de dessin -->
+  <section id="draw" class="screen hidden">
+    <nav id="toolbar" aria-label="Raccourcis"></nav>
+    <div id="stage">
+      <div id="pad">
+        <canvas id="preview"></canvas>
+        <div id="pad-hint">Dessine ici avec le S Pen</div>
+      </div>
+    </div>
+    <div id="chip" class="chip">…</div>
+  </section>
+
+  <!-- Réglages -->
+  <dialog id="settings">
+    <form method="dialog" class="settings-body">
+      <h2>Réglages</h2>
+
+      <label>Écran du PC
+        <select id="opt-monitor"></select>
+      </label>
+
+      <label>Zone de l'écran couverte
+        <select id="opt-zone">
+          <option value="full">Écran entier</option>
+          <option value="c75">Centre (75 %)</option>
+          <option value="c50">Centre (50 %)</option>
+          <option value="left">Moitié gauche</option>
+          <option value="right">Moitié droite</option>
+        </select>
+      </label>
+
+      <label>Forme de la surface
+        <select id="opt-fit">
+          <option value="ratio">Mêmes proportions que l'écran (recommandé)</option>
+          <option value="fill">Remplir toute la tablette (déformé)</option>
+        </select>
+      </label>
+
+      <label>Courbe de pression <output id="opt-curve-out"></output>
+        <input type="range" id="opt-curve" min="-1" max="1" step="0.1">
+        <span class="range-legend"><span>douce</span><span>linéaire</span><span>ferme</span></span>
+      </label>
+
+      <label>Les doigts
+        <select id="opt-touch">
+          <option value="ignore">Ignorés (anti-paume, recommandé)</option>
+          <option value="mouse">Servent de souris</option>
+        </select>
+      </label>
+
+      <label>Bouton du S Pen
+        <select id="opt-barrel">
+          <option value="right">Clic droit</option>
+          <option value="eraser">Gomme (tant qu'il est appuyé)</option>
+          <option value="none">Rien</option>
+        </select>
+      </label>
+
+      <label class="check"><input type="checkbox" id="opt-preview"> Afficher le trait sur la tablette</label>
+      <label class="check"><input type="checkbox" id="opt-left"> Barre de raccourcis à droite (gaucher)</label>
+
+      <label>Raccourcis – logiciel
+        <select id="opt-preset"></select>
+      </label>
+      <label>Raccourcis personnalisés <span class="muted">(une ligne par bouton)</span>
+        <textarea id="opt-keys" rows="8" spellcheck="false"></textarea>
+        <span class="muted small">Format : <code>Libellé = ctrl+z</code>. Ajoute <code>(maintenir)</code> pour une touche gardée appuyée tant que le doigt reste sur le bouton (ex. <code>Main = space (maintenir)</code>). Touches spéciales : space, tab, enter, esc, delete, plus, minus, left, right, up, down, f1…f12.</span>
+      </label>
+
+      <p class="muted small" id="server-info"></p>
+
+      <div class="actions">
+        <button type="button" id="btn-disconnect" class="danger">Se déconnecter</button>
+        <button value="close" class="primary">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

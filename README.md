@@ -83,3 +83,7 @@ Batman / Superman
 | `database.rules.json`, `firebase.json` | Règles de sécurité de la base, config des émulateurs |
 | `sw.js` | Cache hors-ligne |
 | `manifest.webmanifest`, `icons/` | Installation en tant qu'app |
+
+## Autre outil : tablette de dessin
+
+Le dossier [`tablette-dessin/`](tablette-dessin/) contient un outil séparé pour utiliser une tablette Samsung Galaxy (S Pen) comme tablette graphique pour le PC. Voir son [README](tablette-dessin/README.md).
