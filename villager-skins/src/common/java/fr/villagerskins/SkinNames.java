@@ -8,7 +8,6 @@ import java.util.regex.Pattern;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 
 /**
  * Lit le skin demandé dans le nom d'un villageois.
@@ -43,8 +42,10 @@ public final class SkinNames {
     }
 
     public static boolean isTarget(Entity entity) {
-        EntityType<?> type = entity.getType();
-        return type == EntityType.VILLAGER || (SkinConfig.wanderingTraders && type == EntityType.WANDERING_TRADER);
+        // Les constantes EntityType.VILLAGER… ont changé de classe en 26.2 : la clé de traduction, elle, ne change pas.
+        String id = entity.getType().getDescriptionId();
+        return "entity.minecraft.villager".equals(id)
+                || (SkinConfig.wanderingTraders && "entity.minecraft.wandering_trader".equals(id));
     }
 
     /** Le nom tel que l'étiquette l'a donné, sans le masquage du préfixe. */
