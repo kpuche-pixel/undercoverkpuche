@@ -9,6 +9,9 @@ on:
     paths:
       - 'villager-skins/**'
   workflow_dispatch:
+  # Une release publiée sur GitHub reçoit automatiquement les jars de toutes les versions.
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -54,3 +57,21 @@ jobs:
         with:
           name: villager-skins-tous-les-jars
           path: jars/*.jar
+
+  release:
+    name: Joindre les jars à la release
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: villager-skins-mc*
+          merge-multiple: true
+          path: jars
+      - name: Envoyer les jars
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" jars/*.jar --clobber --repo "${{ github.repository }}"
