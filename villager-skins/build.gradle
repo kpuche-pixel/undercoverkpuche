@@ -1,0 +1,64 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' apply false
+    id 'net.fabricmc.fabric-loom' apply false
+}
+
+subprojects {
+    // Versions before 26.1 are obfuscated: Loom remaps them with Mojang's official names,
+    // so every version uses the same class names in the sources.
+    def obfuscated = project.property('obfuscated').toBoolean()
+    apply plugin: obfuscated ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
+
+    def mc = project.property('minecraft_version')
+    def javaVersion = project.property('java_version').toInteger()
+    version = "${rootProject.mod_version}+mc${project.name}"
+    group = rootProject.maven_group
+    base { archivesName = rootProject.archives_base_name }
+
+    dependencies {
+        minecraft "com.mojang:minecraft:${mc}"
+        if (obfuscated) {
+            mappings loom.officialMojangMappings()
+            modImplementation "net.fabricmc:fabric-loader:${rootProject.loader_version}"
+        } else {
+            implementation "net.fabricmc:fabric-loader:${rootProject.loader_version}"
+        }
+    }
+
+    // Shared code + the folders of code that only fits some versions ("eras"), listed in
+    // versions/<version>/gradle.properties. A class lives in exactly one folder.
+    def eras = project.property('eras').split(',').collect { it.trim() }
+    sourceSets.main.java.srcDirs = [rootProject.file('src/common/java')] + eras.collect { rootProject.file("src/${it}/java") }
+    sourceSets.main.resources.srcDirs = [rootProject.file('src/common/resources')]
+
+    processResources {
+        def props = [
+                version          : project.version,
+                minecraft_range  : project.property('minecraft_range'),
+                java_version     : javaVersion,
+        ]
+        inputs.properties props
+        filesMatching('fabric.mod.json') { expand props }
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = javaVersion
+    }
+
+    java {
+        sourceCompatibility = JavaVersion.toVersion(javaVersion)
+        targetCompatibility = JavaVersion.toVersion(javaVersion)
+    }
+
+    // Copies every finished jar into build/libs at the root.
+    tasks.named('build') {
+        doLast {
+            def jarTask = obfuscated ? tasks.named('remapJar') : tasks.named('jar')
+            copy {
+                from jarTask.get().archiveFile
+                into rootProject.layout.buildDirectory.dir('libs')
+            }
+        }
+    }
+}

@@ -1,0 +1,56 @@
+name: Mod Minecraft Villager Skins
+
+on:
+  push:
+    paths:
+      - 'villager-skins/**'
+      - '.github/workflows/villager-skins.yml'
+  pull_request:
+    paths:
+      - 'villager-skins/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Minecraft ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [1.21.1, 1.21.3, 1.21.4, 1.21.5, 1.21.6, 1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3]
+    defaults:
+      run:
+        working-directory: villager-skins
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compiler
+        run: ./gradlew build -Ponly=${{ matrix.version }} --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: villager-skins-mc${{ matrix.version }}
+          path: villager-skins/build/libs/*.jar
+          if-no-files-found: error
+
+  bundle:
+    name: Tous les jars
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: villager-skins-mc*
+          merge-multiple: true
+          path: jars
+      - uses: actions/upload-artifact@v4
+        with:
+          name: villager-skins-tous-les-jars
+          path: jars/*.jar

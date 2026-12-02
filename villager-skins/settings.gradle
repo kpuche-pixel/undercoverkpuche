@@ -1,0 +1,24 @@
+pluginManagement {
+    repositories {
+        maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+        gradlePluginPortal()
+    }
+    plugins {
+        id 'net.fabricmc.fabric-loom-remap' version settings.loom_version
+        id 'net.fabricmc.fabric-loom' version settings.loom_version
+    }
+}
+
+rootProject.name = 'villager-skins'
+
+// Every folder in versions/ is one jar, for one range of Minecraft versions.
+// -Ponly=1.21.1,1.21.4 builds only those.
+def only = settings.providers.gradleProperty('only').orNull?.split(',')?.toList()
+file('versions').listFiles().findAll { it.isDirectory() && new File(it, 'gradle.properties').exists() }
+        .sort { it.name }
+        .each { dir ->
+            if (only == null || only.contains(dir.name)) {
+                include dir.name
+                project(":${dir.name}").projectDir = dir
+            }
+        }
